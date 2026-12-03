@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comment Collector</title>
+<meta name="description" content="A free desktop app that saves every comment from an Instagram, Facebook or X post to a spreadsheet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tool page: plain, friendly, exact
+   IDEA a post's comment thread being fed into a spreadsheet, row by row
+   PICTURE comment bubbles leaving a post card and landing as CSV rows
+   COLOUR ice ground, ink, one hot pink for the download action and the flow
+   TYPE Space Grotesk headings + Inter text
+   LAYOUT laptop: title and download buttons left, picture right; phone: title, picture, buttons */
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#e3f2f7);--soft:light-dark(#3f5f6b,#9fc0cb);--card:light-dark(#ffffff,#0c2f3d);--line:light-dark(#b9d9e4,#1d4757);--pink:#ff2e7e;--pinkink:#fff;--band:light-dark(#06222e,#e3f2f7);--bandink:light-dark(#e3f2f7,#06222e)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,system-ui,sans-serif;letter-spacing:-.02em;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5vw,52px);font-weight:700;text-wrap:balance}
+h2{font-size:clamp(26px,3.2vw,34px);font-weight:700;margin-bottom:18px;text-wrap:balance}
+h3{font-size:19px;font-weight:700;margin-bottom:6px;line-height:1.2}
+p{margin:0 0 12px;max-width:62ch}
+a{color:inherit}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.top{display:flex;align-items:center;gap:10px;font:700 18px "Space Grotesk",Inter,sans-serif;padding-bottom:0}
+.top svg{flex:none}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(24px,4vw,56px);align-items:center}
+.lede{font-size:18px;color:var(--soft);margin:18px 0 26px}
+.dl{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:12px 20px;border-radius:10px;font-weight:600;text-decoration:none;border:2px solid var(--ink);color:var(--ink);background:transparent}
+.btn.main{background:var(--pink);border-color:var(--pink);color:var(--pinkink);font-size:17px}
+.btn:hover{transform:translateY(-1px)}
+.btn:focus-visible{outline:3px solid var(--pink);outline-offset:3px}
+.btn small{font-weight:400;opacity:.85}
+.note{font-size:14px;color:var(--soft);margin-top:14px}
+.fig{position:relative;aspect-ratio:56/40}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.step{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+.num{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--ink);color:var(--bg);font:700 16px "Space Grotesk",sans-serif;margin-bottom:12px}
+.step p{color:var(--soft);margin:0}
+.dark{background:var(--band);color:var(--bandink)}
+.dark .soft{color:color-mix(in srgb,var(--bandink) 72%,transparent)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,56px)}
+.os{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.os div{border-top:3px solid var(--pink);padding-top:14px}
+.os ol{margin:0;padding-left:20px}
+.os li{margin-bottom:6px}
+kbd{font:600 13px Inter,sans-serif;border:1px solid currentColor;border-radius:5px;padding:1px 6px;white-space:nowrap}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--soft);font-size:14px}
+tr:last-child td{border-bottom:0}
+code{font:14px ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+details{border-bottom:1px solid var(--line);padding:14px 0}
+summary{cursor:pointer;font-weight:600;font-size:17px;list-style-position:outside}
+details p{margin:10px 0 0;color:var(--soft)}
+footer{font-size:14px;color:var(--soft);padding-top:0}
+.flow{stroke-dasharray:6 8;animation:f 1.6s linear infinite}
+@keyframes f{to{stroke-dashoffset:-28}}
+@media(prefers-reduced-motion:reduce){.flow{animation:none}.btn:hover{transform:none}}
+@media(max-width:900px){.os{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.hero,.two,.steps{grid-template-columns:minmax(0,1fr)}.hero .fig{order:-1}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:8px 10px}.btn{width:100%;justify-content:center}}
+</style>
+</head>
+<body>
+<header class="band top wrap">
+  <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect x="2" y="4" width="20" height="15" rx="5" fill="#ff2e7e"/><path d="M7 19l-2 6 7-6z" fill="#ff2e7e"/><rect x="14" y="12" width="14" height="14" rx="2" fill="currentColor"/><path d="M14 17h14M14 21.5h14M19 12v14" stroke="var(--bg)" stroke-width="1.5"/></svg>
+  Comment Collector
+</header>
+
+<main>
+<section class="band wrap hero">
+  <div>
+    <h1>Save every comment from a post to a spreadsheet</h1>
+    <p class="lede">Paste a link to an Instagram, Facebook or X post. Comment Collector opens every reply, scrolls to the end and hands you a CSV file that opens in Excel or Google Sheets.</p>
+    <div class="dl" id="dl"></div>
+    <p class="note" id="dlnote">Free. Runs on your own computer, so your login and the comments never pass through anyone else's server.</p>
+  </div>
+  <div class="fig" role="img" aria-label="Comments on a post flowing into rows of a spreadsheet">
+    <svg viewBox="0 0 560 400" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <defs>
+        <linearGradient id="sh" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#06222e" stop-opacity=".18"/><stop offset="1" stop-color="#06222e" stop-opacity="0"/></linearGradient>
+        <g id="bub"><rect width="150" height="44" rx="14" fill="var(--card)" stroke="var(--line)"/><circle cx="22" cy="22" r="11"/><rect x="40" y="13" width="46" height="7" rx="3.5" fill="var(--ink)"/><rect x="40" y="26" width="92" height="6" rx="3" fill="var(--line)"/></g>
+      </defs>
+      <ellipse cx="128" cy="382" rx="118" ry="10" fill="url(#sh)"/>
+      <ellipse cx="430" cy="382" rx="126" ry="10" fill="url(#sh)"/>
+      <!-- the post -->
+      <rect x="20" y="20" width="216" height="352" rx="22" fill="var(--ink)"/>
+      <rect x="30" y="32" width="196" height="328" rx="14" fill="var(--card)"/>
+      <circle cx="52" cy="54" r="12" fill="#ff2e7e"/><rect x="72" y="47" width="70" height="8" rx="4" fill="var(--ink)"/><rect x="72" y="59" width="44" height="6" rx="3" fill="var(--line)"/>
+      <rect x="40" y="76" width="176" height="110" rx="8" fill="#7cc5dc"/>
+      <path d="M40 160l40-34 30 24 26-18 80 52v2a8 8 0 0 1-8 8H48a8 8 0 0 1-8-8z" fill="#06222e" opacity=".55"/>
+      <circle cx="182" cy="104" r="14" fill="#fff" opacity=".8"/>
+      <use href="#bub" x="40" y="198" fill="#ffb547"/>
+      <use href="#bub" x="62" y="250" fill="#7cc5dc"/>
+      <use href="#bub" x="40" y="302" fill="#ff2e7e"/>
+      <!-- flow -->
+      <path class="flow" d="M192 220C262 220 268 130 326 130" fill="none" stroke="#ff2e7e" stroke-width="3"/>
+      <path class="flow" d="M214 272C276 272 270 178 326 178" fill="none" stroke="#ff2e7e" stroke-width="3"/>
+      <path class="flow" d="M192 324C280 324 262 226 326 226" fill="none" stroke="#ff2e7e" stroke-width="3"/>
+      <!-- the sheet -->
+      <rect x="306" y="40" width="248" height="332" rx="12" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/>
+      <rect x="306" y="40" width="248" height="44" rx="12" fill="var(--ink)"/><rect x="306" y="70" width="248" height="14" fill="var(--ink)"/>
+      <text x="324" y="68" fill="var(--bg)" font-family="Inter,sans-serif" font-size="15" font-weight="600">comments.csv</text>
+      <g id="rows"></g>
+      <path d="M384 84v288M520 84v288" stroke="var(--line)"/>
+    </svg>
+  </div>
+</section>
+
+<section class="band wrap" aria-labelledby="how">
+  <h2 id="how">Three steps, about a minute</h2>
+  <div class="steps">
+    <div class="step"><span class="num">1</span><h3>Paste the post link</h3><p>Copy it from the post's share menu or the address bar. It tells Instagram, Facebook and X links apart on its own.</p></div>
+    <div class="step"><span class="num">2</span><h3>Log in once</h3><p>A browser window opens on the post. Sign in the first time; it remembers you after that, so later runs skip this step.</p></div>
+    <div class="step"><span class="num">3</span><h3>Download the CSV</h3><p>Watch the count climb while it opens replies and scrolls. Search the results in the app, then download them.</p></div>
+  </div>
+</section>
+
+<section class="band dark" aria-labelledby="first">
+  <div class="wrap">
+    <h2 id="first">Opening it the first time</h2>
+    <p class="soft">The app isn't signed by Apple or Microsoft, so your computer asks before running it. That only happens once.</p>
+    <div class="os" style="margin-top:22px">
+      <div><h3>Windows</h3><ol><li>Double-click <b>CommentCollector-Windows.exe</b>.</li><li>If a blue “Windows protected your PC” box appears, click <b>More info</b>, then <b>Run anyway</b>.</li><li>Your browser opens the app. Keep the black window open while you use it.</li></ol></div>
+      <div><h3>Mac (Apple Silicon)</h3><ol><li>Unzip the download.</li><li><kbd>Control</kbd>-click <b>CommentCollector</b> and choose <b>Open</b>, then <b>Open</b> again.</li><li>If it's still blocked, go to System Settings, Privacy &amp; Security, and click <b>Open Anyway</b>.</li></ol></div>
+      <div><h3>Linux</h3><ol><li>Unzip the download.</li><li>Run <code>./CommentCollector</code> in a terminal.</li><li>Open <code>http://localhost:8765</code> if your browser doesn't open by itself.</li></ol></div>
+    </div>
+  </div>
+</section>
+
+<section class="band wrap two">
+  <div>
+    <h2>What's in the spreadsheet</h2>
+    <p>One row per comment or reply. Replies keep a link to the comment they answer.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Column</th><th>What it holds</th></tr></thead>
+      <tbody>
+        <tr><td>author, handle</td><td>Display name and @username</td></tr>
+        <tr><td>text</td><td>The comment, with emoji and line breaks</td></tr>
+        <tr><td>timestamp</td><td>Exact time on Instagram and X; “3d” style on Facebook</td></tr>
+        <tr><td>likes</td><td>Likes or reactions</td></tr>
+        <tr><td>is_reply, parent_id</td><td>Whether it's a reply, and to which comment</td></tr>
+        <tr><td>comment_id, permalink</td><td>The comment's ID and a link straight to it</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div>
+    <h2>Questions</h2>
+    <details open><summary>Do I need Google Chrome?</summary><p>No. It uses Chrome or Microsoft Edge if you have one. If not, it downloads a private copy of Chromium (about 150 MB) the first time.</p></details>
+    <details><summary>Why do I have to log in?</summary><p>Instagram, Facebook and X only show full comment threads to signed-in visitors. You sign in on the real site, in a window on your own computer; the app never sees your password.</p></details>
+    <details><summary>How many comments can it get?</summary><p>Thousands. For very large posts, raise “Max scroll rounds” under Advanced options. You can stop at any time and keep what's been collected.</p></details>
+    <details><summary>It found 0 comments. What now?</summary><p>Check you're logged in and the post is visible in the browser window. These sites change their pages now and then; if it keeps happening, the app needs an update.</p></details>
+    <details><summary>Is this allowed?</summary><p>Automated collection can go against a site's terms. Use it on your own posts or ones you have a right to collect from, and don't run it nonstop.</p></details>
+  </div>
+</section>
+</main>
+
+<footer class="band wrap">Comment Collector runs entirely on your computer. Nothing you collect is sent anywhere.</footer>
+
+<script>
+{
+  // Where the app files are served from. Firebase Hosting: "downloads/".
+  // GitHub Releases: "https://github.com/OWNER/REPO/releases/latest/download/".
+  const BASE = "https://github.com/brendan1809/comment-collector/releases/latest/download/";
+  const builds = [
+    { os: "win", label: "Download for Windows", file: "CommentCollector-Windows.exe" },
+    { os: "mac", label: "Download for Mac", file: "CommentCollector-macOS.zip", sub: "Apple Silicon" },
+    { os: "linux", label: "Download for Linux", file: "CommentCollector-Linux.zip" },
+  ];
+  const ua = navigator.userAgent;
+  const mine = /Windows/i.test(ua) ? "win" : /Mac/i.test(ua) && !/iPhone|iPad/i.test(ua) ? "mac" : /Linux/i.test(ua) && !/Android/i.test(ua) ? "linux" : null;
+  const order = mine ? [...builds.filter(b => b.os === mine), ...builds.filter(b => b.os !== mine)] : builds;
+  document.getElementById("dl").innerHTML = order.map((b, i) =>
+    `<a class="btn${(mine ? i === 0 : false) ? " main" : ""}" href="${BASE}${b.file}" download>
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2v10m-4-4 4 4 4-4M3 15h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      ${mine && i > 0 ? b.label.replace("Download for ", "") : b.label}${b.sub && (!mine || i === 0) ? ` <small>${b.sub}</small>` : ""}</a>`).join("");
+  if (!mine) document.getElementById("dlnote").textContent = "It's a desktop app for Windows, Mac and Linux; open this page on your computer to download it. Free, and it runs entirely on your own machine.";
+
+  // Spreadsheet rows in the picture.
+  const cols = ["#ffb547", "#7cc5dc", "#ff2e7e", "#9ad7a8", "#ffb547", "#7cc5dc"];
+  document.getElementById("rows").innerHTML = cols.map((c, i) => {
+    const y = 84 + i * 48;
+    return `<rect x="306" y="${y}" width="248" height="48" fill="${i % 2 ? "transparent" : "color-mix(in srgb, var(--line) 35%, transparent)"}"/>
+      <circle cx="330" cy="${y + 24}" r="9" fill="${c}"/><rect x="345" y="${y + 20}" width="${26 + (i * 7) % 14}" height="8" rx="4" fill="var(--ink)"/>
+      <rect x="398" y="${y + 14}" width="${100 - (i * 13) % 34}" height="7" rx="3.5" fill="var(--soft)" opacity=".7"/>
+      <rect x="398" y="${y + 27}" width="${70 - (i * 11) % 30}" height="7" rx="3.5" fill="var(--line)"/>
+      <rect x="${534 - 10 - (i % 3) * 4}" y="${y + 20}" width="${10 + (i % 3) * 4}" height="8" rx="4" fill="var(--ink)"/>`;
+  }).join("");
+}
+</script>
+</body>
+</html>
