@@ -6,7 +6,9 @@ app.py - point-and-click interface for comment_scraper.py.
 
 Opens http://localhost:8765 in your browser. Paste a post URL, press Start,
 log in in the window that opens (first time only), and download the CSV.
-Everything runs on your own computer; nothing is sent anywhere else.
+Every finished collection is kept under ~/.comment-collector/runs so it can be
+viewed and downloaded again later. Everything runs on your own computer;
+nothing is sent anywhere else.
 """
 
 import io
@@ -16,6 +18,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +32,17 @@ HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 HOST = "127.0.0.1"          # only reachable from this computer
 PORT = int(os.environ.get("PORT", "8765"))
 PROFILE = os.path.join(os.path.expanduser("~"), ".comment-scraper-profile")
+RUNS_DIR = os.path.join(os.path.expanduser("~"), ".comment-collector", "runs")
+
+# The Windows app is built without a console window, so there is no window to close.
+# It quits from the "Quit app" button, or by itself once its browser tab has been
+# closed for a few minutes (the page pings the server while it's open).
+NO_CONSOLE = sys.stdout is None
+IDLE_QUIT_SECONDS = int(os.environ.get("IDLE_QUIT_SECONDS", "180"))
+LAST_SEEN = time.time()
+SERVER = None
+ACTIVE = ("starting", "installing", "waiting_login", "collecting")
+RUN_ID = re.compile(r"^[\w-]{1,80}$")
 
 
 def install_chromium():
@@ -59,6 +73,41 @@ def launch_browser(p, choice, on_installing):
     raise last
 
 
+# --------------------------------------------------------------------------- #
+# Saved runs
+# --------------------------------------------------------------------------- #
+def run_path(run_id):
+    return os.path.join(RUNS_DIR, run_id + ".json")
+
+
+def load_run(run_id):
+    if not RUN_ID.match(run_id or ""):
+        return None
+    try:
+        with open(run_path(run_id), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def list_runs():
+    runs = []
+    if os.path.isdir(RUNS_DIR):
+        for name in os.listdir(RUNS_DIR):
+            if name.endswith(".json"):
+                r = load_run(name[:-5])
+                if r:
+                    runs.append({k: r.get(k) for k in ("id", "url", "platform", "started", "state", "count", "replies")})
+    return sorted(runs, key=lambda r: r.get("started") or "", reverse=True)
+
+
+def csv_response(rows, platform, started):
+    buf = io.StringIO()
+    cs.write_csv_to(buf, rows, platform)
+    name = f"comments_{platform}_{started:%Y%m%d_%H%M%S}.csv"
+    return "﻿" + buf.getvalue(), {"Content-Disposition": f'attachment; filename="{name}"'}
+
+
 class Job:
     def __init__(self, url, platform, max_rounds, delay, channel, skip_login):
         self.url, self.platform = url, platform
@@ -70,6 +119,8 @@ class Job:
         self.clicked = 0
         self.rows = []
         self.started = datetime.now()
+        self.run_id = f"{self.started:%Y%m%d-%H%M%S}-{platform}"
+        self.saved = False
         self.login_ok = threading.Event()
         self.stop = threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
@@ -78,6 +129,33 @@ class Job:
         self.round, self.rows, self.clicked = rnd, rows, self.clicked + clicked
 
     def run(self):
+        try:
+            self.collect()
+        finally:
+            self.save()
+
+    def save(self):
+        """Keep finished runs that found comments, so they can be opened again later."""
+        if not self.rows:
+            return
+        try:
+            os.makedirs(RUNS_DIR, exist_ok=True)
+            data = {
+                "id": self.run_id, "url": self.url, "platform": self.platform,
+                "started": self.started.isoformat(timespec="seconds"), "state": self.state,
+                "count": len(self.rows),
+                "replies": sum(1 for r in self.rows if r.get("is_reply") == "yes"),
+                "rows": self.rows,
+            }
+            tmp = run_path(self.run_id) + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, run_path(self.run_id))
+            self.saved = True
+        except OSError:
+            pass  # history is a convenience; the CSV download still works
+
+    def collect(self):
         try:
             with sync_playwright() as p:
                 ctx = launch_browser(p, self.channel or "", lambda: setattr(self, "state", "installing"))
@@ -123,11 +201,27 @@ class Job:
             "replies": sum(1 for r in self.rows if r.get("is_reply") == "yes"),
             "elapsed": int((datetime.now() - self.started).total_seconds()),
             "latest": self.rows[-5:][::-1],
+            "run_id": self.run_id,
         }
 
 
 JOB = None
 JOB_LOCK = threading.Lock()
+
+
+def job_active():
+    return bool(JOB and JOB.state in ACTIVE)
+
+
+def quit_soon():
+    """Stop any running collection, then shut the server down."""
+    def go():
+        if job_active():
+            JOB.stop.set()
+            time.sleep(1.5)
+        if SERVER:
+            SERVER.shutdown()
+    threading.Thread(target=go, daemon=True).start()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -147,10 +241,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        global LAST_SEEN
+        LAST_SEEN = time.time()
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             with open(os.path.join(HERE, "ui.html"), "rb") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
+        if path == "/api/ping":
+            return self.send(200, {"ok": True})
         if path == "/api/status":
             return self.send(200, JOB.status() if JOB else {"state": "idle"})
         if path == "/api/rows":
@@ -158,15 +256,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/download":
             if not JOB or not JOB.rows:
                 return self.send(404, {"error": "No comments yet"})
-            buf = io.StringIO()
-            cs.write_csv_to(buf, JOB.rows, JOB.platform)
-            name = f"comments_{JOB.platform}_{JOB.started:%Y%m%d_%H%M%S}.csv"
-            return self.send(200, "﻿" + buf.getvalue(), "text/csv; charset=utf-8",
-                             {"Content-Disposition": f'attachment; filename="{name}"'})
+            body, headers = csv_response(JOB.rows, JOB.platform, JOB.started)
+            return self.send(200, body, "text/csv; charset=utf-8", headers)
+        if path == "/api/history":
+            return self.send(200, list_runs())
+        m = re.match(r"^/api/history/([\w-]+)(/csv)?$", path)
+        if m:
+            run = load_run(m.group(1))
+            if not run:
+                return self.send(404, {"error": "That collection isn't saved any more."})
+            if m.group(2):
+                started = datetime.fromisoformat(run["started"])
+                body, headers = csv_response(run["rows"], run["platform"], started)
+                return self.send(200, body, "text/csv; charset=utf-8", headers)
+            return self.send(200, run)
         self.send(404, {"error": "Not found"})
 
     def do_POST(self):
-        global JOB
+        global JOB, LAST_SEEN
+        LAST_SEEN = time.time()
         # Requiring JSON blocks other websites from silently posting to this local server.
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             return self.send(415, {"error": "JSON required"})
@@ -177,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/api/start":
             with JOB_LOCK:
-                if JOB and JOB.state in ("starting", "installing", "waiting_login", "collecting"):
+                if job_active():
                     return self.send(409, {"error": "A collection is already running."})
                 url = (data.get("url") or "").strip()
                 if not re.match(r"^https?://", url):
@@ -199,12 +307,34 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/stop" and JOB:
             JOB.stop.set()
             return self.send(200, {"ok": True})
+        if self.path == "/api/history/delete":
+            run_id = data.get("id") or ""
+            if not RUN_ID.match(run_id):
+                return self.send(400, {"error": "Bad id"})
+            try:
+                os.remove(run_path(run_id))
+            except FileNotFoundError:
+                pass
+            return self.send(200, {"ok": True})
+        if self.path == "/api/quit":
+            self.send(200, {"ok": True})
+            return quit_soon()
         self.send(404, {"error": "Not found"})
 
 
+def idle_watchdog():
+    """Without a console window, quit once the page has been gone for a while and nothing is running."""
+    while True:
+        time.sleep(15)
+        if not job_active() and time.time() - LAST_SEEN > IDLE_QUIT_SECONDS:
+            quit_soon()
+            return
+
+
 def main():
+    global SERVER
     try:
-        server = ThreadingHTTPServer((HOST, PORT), Handler)
+        SERVER = ThreadingHTTPServer((HOST, PORT), Handler)
     except OSError:
         # Already running (e.g. double-clicked twice): just open the existing one.
         webbrowser.open(f"http://localhost:{PORT}")
@@ -214,8 +344,10 @@ def main():
     print("Keep this window open while you use it. Close it (or press Ctrl+C) to quit.")
     if not os.environ.get("NO_BROWSER"):
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    if NO_CONSOLE or os.environ.get("IDLE_QUIT"):
+        threading.Thread(target=idle_watchdog, daemon=True).start()
     try:
-        server.serve_forever()
+        SERVER.serve_forever()
     except KeyboardInterrupt:
         print("\nBye!")
 

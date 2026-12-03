@@ -26,6 +26,9 @@ SEP = ";" if sys.platform == "win32" else ":"
 subprocess.run([
     sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile",
     "--name", NAME,
+    # Windows: no console window. The app quits from its "Quit app" button, or by itself
+    # a few minutes after its browser tab is closed.
+    *(["--noconsole"] if sys.platform == "win32" else []),
     "--add-data", f"{os.path.join(ROOT, 'ui.html')}{SEP}.",
     "--collect-data", "playwright",          # Playwright's driver (Node + JS), no browsers
     "--distpath", DIST, "--workpath", os.path.join(ROOT, "build"), "--specpath", os.path.join(ROOT, "build"),

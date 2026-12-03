@@ -67,6 +67,17 @@
   .muted { color: var(--muted); }
   #shown { white-space: nowrap; }
   .hidden { display: none !important; }
+  header.top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  button.small { padding: 6px 12px; font-size: 13px; }
+  button.ghost { background: transparent; }
+  button.danger:hover { color: var(--err); border-color: var(--err); }
+  h2 { font-size: 17px; margin: 0 0 14px; }
+  .hrow td { vertical-align: middle; }
+  .hurl { max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hact { display: flex; gap: 6px; justify-content: flex-end; }
+  .viewbar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+  .viewbar .grow { flex: 1; min-width: 0; }
+  .viewbar .grow div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line);
           border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; vertical-align: -2px; margin-right: 6px; }
   @keyframes s { to { transform: rotate(360deg); } }
@@ -74,8 +85,13 @@
 </head>
 <body>
 <main>
-  <h1>Comment Collector</h1>
-  <p class="sub">Save every comment from an Instagram, Facebook or X post to a spreadsheet.</p>
+  <header class="top">
+    <div>
+      <h1>Comment Collector</h1>
+      <p class="sub">Save every comment from an Instagram, Facebook or X post to a spreadsheet.</p>
+    </div>
+    <button class="small ghost" id="quitBtn" title="Close Comment Collector">Quit app</button>
+  </header>
 
   <!-- 1. Start -->
   <section class="card" id="startCard">
@@ -100,6 +116,17 @@
     </details>
   </section>
 
+  <!-- Past collections -->
+  <section class="card hidden" id="historyCard">
+    <h2>Past collections</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>When</th><th>Post</th><th style="text-align:right">Comments</th><th></th></tr></thead>
+        <tbody id="hbody"></tbody>
+      </table>
+    </div>
+  </section>
+
   <!-- 2. Progress -->
   <section class="card hidden" id="runCard">
     <div class="steps">
@@ -122,7 +149,7 @@
       <button class="primary hidden" id="loginBtn">I'm logged in, start collecting</button>
       <button class="primary hidden" id="downloadBtn">Download CSV</button>
       <button class="hidden" id="stopBtn">Stop and keep what's collected</button>
-      <button class="hidden" id="againBtn">Collect another post</button>
+      <button class="hidden" id="againBtn">← Back to start</button>
     </div>
 
     <div class="latest" id="latest"></div>
@@ -130,6 +157,11 @@
 
   <!-- 3. Results -->
   <section class="card hidden" id="resultsCard">
+    <div class="viewbar hidden" id="viewBar">
+      <button id="backBtn">← Back</button>
+      <div class="grow"><div><b id="viewTitle"></b></div><div class="muted" id="viewSub"></div></div>
+      <button class="primary" id="viewCsvBtn">Download CSV</button>
+    </div>
     <div class="tablebar">
       <input type="search" id="filter" placeholder="Search comments or names…">
       <span class="muted" id="shown"></span>
@@ -181,9 +213,76 @@ $("startBtn").onclick = start;
 $("loginBtn").onclick = async () => { $("loginBtn").disabled = true; await api("/api/continue", {}); poll(); };
 $("stopBtn").onclick = async () => { $("stopBtn").disabled = true; await api("/api/stop", {}); };
 $("downloadBtn").onclick = () => { location.href = "/api/download"; };
-$("againBtn").onclick = () => { show("runCard", false); show("resultsCard", false); show("startCard", true);
-                                 $("url").value = ""; $("url").dispatchEvent(new Event("input")); $("url").focus(); };
+$("againBtn").onclick = goHome;
+$("backBtn").onclick = goHome;
 $("filter").oninput = renderTable;
+$("quitBtn").onclick = async () => {
+  const running = !$("runCard").classList.contains("hidden") && !$("againBtn").offsetParent;
+  if (!confirm(running ? "A collection is still running. Stop it and quit Comment Collector?" : "Quit Comment Collector?")) return;
+  try { await api("/api/quit", {}); } catch (e) {}
+  clearTimeout(timer);
+  document.querySelector("main").innerHTML =
+    "<h1>Comment Collector has closed</h1><p class='sub'>You can close this tab. Open the app again whenever you need it.</p>";
+};
+// Lets the app know this page is still open. The Windows app has no window of its own,
+// so it closes itself a few minutes after the page is gone.
+setInterval(() => fetch("/api/ping").catch(() => {}), 15000);
+
+// Step 1: the start form plus the list of earlier collections.
+function goHome() {
+  clearTimeout(timer);
+  show("runCard", false); show("resultsCard", false); show("startCard", true);
+  $("url").value = ""; $("url").dispatchEvent(new Event("input")); $("url").focus();
+  loadHistory();
+}
+
+async function loadHistory() {
+  let runs = [];
+  try { runs = await api("/api/history"); } catch (e) {}
+  show("historyCard", runs.length > 0);
+  $("hbody").innerHTML = runs.map(r => `
+    <tr class="hrow">
+      <td class="muted" style="white-space:nowrap">${esc(fmtStamp(r.started))}</td>
+      <td><div class="hurl"><span class="badge">${esc(NAMES[r.platform] || r.platform)}</span> <a href="${esc(r.url)}" target="_blank" rel="noopener" class="muted">${esc(shortUrl(r.url))}</a></div></td>
+      <td class="num">${(r.count || 0).toLocaleString()}</td>
+      <td><div class="hact">
+        <button class="small primary" data-view="${esc(r.id)}">View</button>
+        <button class="small" data-csv="${esc(r.id)}">CSV</button>
+        <button class="small ghost danger" data-del="${esc(r.id)}" title="Delete this collection">Delete</button>
+      </div></td>
+    </tr>`).join("");
+}
+
+$("hbody").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.view) openRun(b.dataset.view);
+  else if (b.dataset.csv) location.href = `/api/history/${b.dataset.csv}/csv`;
+  else if (b.dataset.del && confirm("Delete this saved collection? Its comments can't be recovered unless you downloaded the CSV.")) {
+    await api("/api/history/delete", { id: b.dataset.del }).catch(() => {});
+    loadHistory();
+  }
+};
+
+let viewingId = null;
+async function openRun(id) {
+  let run;
+  try { run = await api(`/api/history/${id}`); } catch (e) { alert(e.message); return loadHistory(); }
+  viewingId = id;
+  rows = run.rows || [];
+  $("viewTitle").textContent = `${NAMES[run.platform] || run.platform} · ${shortUrl(run.url)}`;
+  $("viewSub").textContent = `${fmtStamp(run.started)} · ${rows.length.toLocaleString()} comments` +
+    (run.replies ? ` (${run.replies.toLocaleString()} replies)` : "") + (run.state === "stopped" ? " · stopped early" : "");
+  $("filter").value = "";
+  show("startCard", false); show("historyCard", false); show("runCard", false);
+  show("viewBar", true); show("resultsCard", true);
+  renderTable();
+  window.scrollTo(0, 0);
+}
+$("viewCsvBtn").onclick = () => { if (viewingId) location.href = `/api/history/${viewingId}/csv`; };
+
+function shortUrl(u) { try { const x = new URL(u); return x.hostname.replace(/^www\./, "") + x.pathname.replace(/\/$/, ""); } catch (e) { return u || ""; } }
+function fmtStamp(t) { const d = new Date(t); return isNaN(d) ? (t || "") :
+  d.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }); }
 
 async function start() {
   const url = $("url").value.trim();
@@ -192,7 +291,7 @@ async function start() {
   try {
     await api("/api/start", { url, skip_login: $("skipLogin").checked,
       max_rounds: +$("maxRounds").value, delay: +$("delay").value, channel: $("channel").value });
-    show("startCard", false); show("resultsCard", false); show("runCard", true);
+    show("startCard", false); show("historyCard", false); show("resultsCard", false); show("runCard", true);
     $("loginBtn").disabled = false; $("stopBtn").disabled = false;
     poll();
   } catch (e) { $("urlHint").textContent = e.message; }
@@ -247,7 +346,7 @@ async function render(s) {
     ? "<div><b>Latest:</b></div>" + s.latest.map(r => `<div>${esc(r.author)}: ${esc(r.text)}</div>`).join("") : "";
 
   if (finished) {
-    if (s.count) { rows = await api("/api/rows"); renderTable(); show("resultsCard", true); }
+    if (s.count) { rows = await api("/api/rows"); viewingId = null; show("viewBar", false); renderTable(); show("resultsCard", true); }
   } else timer = setTimeout(poll, 1000);
 }
 
@@ -271,8 +370,13 @@ function renderTable() {
     : `${list.length.toLocaleString()} shown`;
 }
 
-// If the page is reloaded mid-run, pick the job back up.
-api("/api/status").then(s => { if (s.state && s.state !== "idle") { show("startCard", false); show("runCard", true); render(s); } }).catch(() => {});
+// If the page is reloaded mid-run, pick the job back up; otherwise start on step 1.
+// Finished collections are listed under "Past collections".
+const RUNNING = ["starting", "installing", "waiting_login", "collecting"];
+api("/api/status").then(s => {
+  if (RUNNING.includes(s.state)) { show("startCard", false); show("runCard", true); render(s); }
+  else loadHistory();
+}).catch(() => loadHistory());
 </script>
 </body>
 </html>
